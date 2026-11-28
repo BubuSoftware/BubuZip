@@ -43,10 +43,10 @@ $password = Get-Content -LiteralPath (Join-Path $signingDirectory 'BubuZip.Signi
 
 两个 Secret 配置完成后运行发布工作流。CI 将证书导入临时 runner 的个人证书存储，
 使用证书的 Subject 填写 MSIX Publisher，给 NativeAOT 的 BubuZip.exe、BubuZipShell.dll 及菜单 MSIX
-添加 SHA256 签名和 RFC 3161 时间戳，核对签名、签名者和时间戳后再打 ZIP。
+添加 SHA256 签名和 RFC 3161 时间戳，核对签名、签名者和时间戳后生成 MSI，并对最终 MSI 使用同一证书签名和添加时间戳。
 完成或失败时清理导入的私钥。第三方运行库保留原状。
 
-包内附 `BubuZip.Signing.cer`、`Windows-Certificate.txt` 和
+安装目录附 `BubuZip.Signing.cer`、`Windows-Certificate.txt` 和
 `Windows-Certificate-Fingerprint.txt`。用户按说明手动将公钥证书安装到
 LocalMachine 的 TrustedPeople 后，才能注册 Windows 11 一级菜单。
 自签不会自动获得公共信任，也不保证消除 SmartScreen 提示。
@@ -55,6 +55,7 @@ LocalMachine 的 TrustedPeople 后，才能注册 Windows 11 一级菜单。
 
 ```powershell
 ./eng/package-windows.ps1 -Architecture x64 -Publisher 'CN=BubuZip' -CertificateThumbprint '证书指纹'
+./eng/package-windows-msi.ps1 -Version 0.1.0 -CertificateThumbprint '证书指纹'
 ```
 
 `Publisher` 必须与证书的 Subject 一致。签名时需要网络访问时间戳服务，失败会终止打包。

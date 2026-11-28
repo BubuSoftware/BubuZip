@@ -1,6 +1,8 @@
 **/bin/
 **/obj/
 out/
+.wix/
+dist/
 TestResults/
 **/__pycache__/
 .idea/

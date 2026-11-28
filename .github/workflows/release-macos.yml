@@ -1,4 +1,4 @@
-# Windows/macOS 发布工作流：手动触发，分发 Windows 便携 ZIP 和 macOS DMG。
+# Windows/macOS 发布工作流：手动触发，分发 Windows MSI 和 macOS DMG。
 #
 # 签名与公证（可选，全部缺省时使用 ad hoc 签名，仅供测试）：
 #   MACOS_CERTIFICATE_P12        Developer ID Application 证书（.p12）的 base64
@@ -302,36 +302,22 @@ jobs:
           if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $preview)) {
             throw 'NativeAOT UI smoke test failed.'
           }
-      - name: Create and verify portable ZIP
-        id: zip
+      - name: Build and sign MSI installer
+        id: msi
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          ARCH: ${{ matrix.arch }}
+          CERTIFICATE_THUMBPRINT: ${{ steps.windows-signing.outputs.thumbprint }}
         run: |
-          $output = Join-Path $PWD "out/windows-$env:ARCH"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zip = Join-Path $PWD "dist/BubuZip-$env:VERSION-windows-$env:ARCH.zip"
-          ./eng/verify-windows-nativeaot.ps1 -OutputDirectory $output -Architecture $env:ARCH
-          $required = @('BubuZip.exe', 'BubuZip.Archive.ico', 'BubuZipShell.dll',
-                        'BubuZip.ContextMenu.msix', 'resources.pri', 'libHarfBuzzSharp.dll',
-                        'vello_ffi.dll', 'vello_sparse_ffi.dll', 'Assets/StoreLogo.png',
-                        'BubuZip.Signing.cer', 'Windows-Certificate.txt', 'Windows-Certificate-Fingerprint.txt',
-                        'Assets/Square44x44Logo.png', 'Assets/Square150x150Logo.png',
-                        'Assets/Square44x44Logo.targetsize-32_altform-unplated.png',
-                        'Assets/Square44x44Logo.targetsize-32_altform-lightunplated.png')
-          foreach ($file in $required) {
-            if (!(Test-Path -LiteralPath (Join-Path $output $file) -PathType Leaf)) {
-              throw "Missing Windows package file: $file"
-            }
-          }
-          # ZipFile includes the entire publish directory, including hidden files.
-          [IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
-          & 7z t $zip
-          if ($LASTEXITCODE) { throw 'Windows ZIP integrity check failed.' }
-          "path=$zip" >> $env:GITHUB_OUTPUT
+          $msi = Join-Path $PWD "dist/BubuZip-$env:VERSION-windows-x64.msi"
+          ./eng/package-windows-msi.ps1 -Version $env:VERSION -OutputPath $msi -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+          "path=$msi" >> $env:GITHUB_OUTPUT
+          # A second ProductCode exercises a same-version major upgrade.
+          $upgrade = Join-Path $env:RUNNER_TEMP 'BubuZip-upgrade.msi'
+          ./eng/package-windows-msi.ps1 -Version $env:VERSION -OutputPath $upgrade -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+          ./eng/test-windows-msi.ps1 -MsiPath $msi -UpgradeMsiPath $upgrade -PublishDirectory out/windows-x64
       - uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.zip.outputs.path }}
+          path: ${{ steps.msi.outputs.path }}
           archive: false
           if-no-files-found: error
 
@@ -370,7 +356,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           sha256sum "BubuZip-$VERSION-macos-arm64.dmg" \
-            "BubuZip-$VERSION-windows-x64.zip" > SHA256SUMS.txt
+            "BubuZip-$VERSION-windows-x64.msi" > SHA256SUMS.txt
       - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -380,12 +366,12 @@ jobs:
           tag="v$VERSION"
           notes="$RUNNER_TEMP/release-notes.md"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.dmg dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$tag" dist/*.dmg dist/*.msi dist/SHA256SUMS.txt --clobber
             # 同版本更新只清理已停用架构的附件，不改动历史版本。
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets.txt"
             while IFS= read -r asset; do
               case "$asset" in
-                "BubuZip-$VERSION-macos-x64.dmg"|"BubuZip-$VERSION-macos-x64.zip"|"BubuZip-$VERSION-windows-arm64.zip")
+                "BubuZip-$VERSION-macos-x64.dmg"|"BubuZip-$VERSION-macos-x64.zip"|"BubuZip-$VERSION-windows-arm64.zip"|"BubuZip-$VERSION-windows-x64.zip")
                   gh release delete-asset "$tag" "$asset" --yes ;;
               esac
             done < "$RUNNER_TEMP/release-assets.txt"
@@ -402,8 +388,9 @@ jobs:
                      f"BubuZip-{version}-windows-arm64.zip")
           body = "\n".join(line for line in body.splitlines() if not any(name in line for name in retired))
           body = body.replace(f"BubuZip-{version}-macos-arm64.zip", f"BubuZip-{version}-macos-arm64.dmg")
+          body = body.replace(f"BubuZip-{version}-windows-x64.zip", f"BubuZip-{version}-windows-x64.msi")
           downloads = []
-          for name in (f"BubuZip-{version}-macos-arm64.dmg", f"BubuZip-{version}-windows-x64.zip"):
+          for name in (f"BubuZip-{version}-macos-arm64.dmg", f"BubuZip-{version}-windows-x64.msi"):
               url = f"https://github.com/{os.environ['GH_REPO']}/releases/download/v{os.environ['VERSION']}/{name}"
               if url not in body:
                   downloads.append(f"- [{name}]({url})")
@@ -412,8 +399,9 @@ jobs:
           support_note = "支持平台：macOS ARM64（Apple Silicon）和 Windows x64，均为 NativeAOT。"
           if support_note not in body:
               body += "\n\n" + support_note
-          signing_note = "Windows 使用自签证书；完整解压 ZIP 后运行 BubuZip.exe。注册 Windows 11 一级右键菜单前，请按包内 Windows-Certificate.txt 手动信任 BubuZip.Signing.cer。自签不保证消除 SmartScreen 提示。"
+          signing_note = "Windows 使用自签证书；运行 MSI 安装，安装后可在系统“已安装的应用”中卸载。注册 Windows 11 一级右键菜单前，请按包内 Windows-Certificate.txt 手动信任 BubuZip.Signing.cer。自签不保证消除 SmartScreen 提示。"
           body = body.replace("当前 Windows 包未签名，Windows 11 一级右键菜单需另行使用受信任证书签名后注册。", "")
+          body = body.replace("Windows 使用自签证书；完整解压 ZIP 后运行 BubuZip.exe。", "Windows 使用自签证书；运行 MSI 安装，安装后可在系统“已安装的应用”中卸载。")
           if signing_note not in body:
               body += "\n\n" + signing_note + "\n"
           path.write_text(body, encoding="utf-8")
@@ -424,14 +412,14 @@ jobs:
             {
               printf '## 下载\n\n'
               printf '支持平台：macOS ARM64（Apple Silicon）和 Windows x64，均为 NativeAOT。\n\n'
-              for file in dist/*.dmg dist/*.zip; do
+              for file in dist/*.dmg dist/*.msi; do
                 name="$(basename "$file")"
                 printf -- '- [%s](https://github.com/%s/releases/download/%s/%s)\n' "$name" "$GH_REPO" "$tag" "$name"
               done
               printf '\n打开 DMG 后，将 BubuZip.app 拖到 Applications（应用程序）即可安装。\n'
-              printf '\nWindows 使用自签证书；完整解压 ZIP 后运行 BubuZip.exe。注册 Windows 11 一级右键菜单前，请按包内 Windows-Certificate.txt 手动信任 BubuZip.Signing.cer。自签不保证消除 SmartScreen 提示。\n'
+              printf '\nWindows 使用自签证书；运行 MSI 安装，安装后可在系统“已安装的应用”中卸载。注册 Windows 11 一级右键菜单前，请按包内 Windows-Certificate.txt 手动信任 BubuZip.Signing.cer。自签不保证消除 SmartScreen 提示。\n'
               printf '\n校验和见 `SHA256SUMS.txt`。\n'
             } > "$notes"
-            gh release create "$tag" dist/*.dmg dist/*.zip dist/SHA256SUMS.txt --title "BubuZip $tag" \
+            gh release create "$tag" dist/*.dmg dist/*.msi dist/SHA256SUMS.txt --title "BubuZip $tag" \
               --generate-notes --notes-file "$notes" --target "$GITHUB_SHA"
           fi

@@ -23,6 +23,21 @@ if (options.ShowHelp)
     return 0;
 }
 
+if (options.UninstallIntegration)
+{
+    if (!OperatingSystem.IsWindows()) return 2;
+    try
+    {
+        new WindowsShellIntegration().UninstallIntegration();
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine($"Unable to remove BubuZip shell integration: {error.Message}");
+        return 1;
+    }
+}
+
 if (options.ShotPath is not null)
 {
     PreviewRenderer.Export(options.InitialPath, options.ShotPath, options.DarkPreview, options.OpenSettings, options.CreateArchive);

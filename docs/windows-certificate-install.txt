@@ -6,7 +6,7 @@ SmartScreen 或 Smart App Control 的提示。请仅在确认发行来源后信�
 对应版本的构建日志核对。包内仅提供公钥证书，不包含签名私钥。
 
 Windows 11 一级右键菜单需要先信任证书，再在 BubuZip 设置中注册菜单。
-在完整解压的目录中打开管理员 PowerShell，执行：
+在完整安装的目录中打开管理员 PowerShell，执行：
 
   Import-Certificate -FilePath .\BubuZip.Signing.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 

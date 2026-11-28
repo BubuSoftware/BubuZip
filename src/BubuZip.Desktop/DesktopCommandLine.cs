@@ -11,7 +11,8 @@ internal sealed record DesktopCommandLineOptions(
     bool ShowHelp = false,
     ArchiveShellRequest? ShellRequest = null,
     bool OpenSettings = false,
-    bool CreateArchive = false);
+    bool CreateArchive = false,
+    bool UninstallIntegration = false);
 
 internal static class DesktopCommandLine
 {
@@ -31,6 +32,8 @@ internal static class DesktopCommandLine
 
         if (arguments is ["--help"] or ["-h"])
             return new(null, initialPath, null, false, archivePaths, ShowHelp: true);
+        if (arguments is ["--uninstall-integration"])
+            return new(null, initialPath, null, false, archivePaths, UninstallIntegration: true);
 
         for (var index = 0; index < arguments.Length; index++)
         {

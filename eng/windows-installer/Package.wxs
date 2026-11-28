@@ -1,0 +1,52 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="BubuZip" Manufacturer="BubuSoftware" Version="$(var.MsiVersion)"
+           UpgradeCode="9BB506AE-C1B3-4459-84FD-389238ABEC52" Language="2052" Codepage="936"
+           Scope="perUser" InstallerVersion="500">
+    <SummaryInformation Description="BubuZip $(var.DisplayVersion) (Windows x64)" />
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 BubuZip。" AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Launch Condition="VersionNT64" Message="此安装包需要 64 位 Windows。" />
+    <Icon Id="BubuZipIcon" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="BubuZipIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/BubuSoftware/BubuZip" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <Property Id="BUBUZIP_PREVIOUS_FOLDER">
+      <RegistrySearch Id="PreviousInstallFolder" Root="HKCU" Key="Software\BubuZip\Installer" Name="InstallDirectory" Type="raw" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[BUBUZIP_PREVIOUS_FOLDER]" Before="CostFinalize"
+                 Condition="BUBUZIP_PREVIOUS_FOLDER" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="BubuZip" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="BubuZipMenu" Name="BubuZip">
+        <Component Id="Shortcuts" Guid="*">
+          <Shortcut Id="LaunchShortcut" Name="BubuZip" Target="[#BubuZipExe]" WorkingDirectory="INSTALLFOLDER" Icon="BubuZipIcon" />
+          <Shortcut Id="UninstallShortcut" Name="卸载 BubuZip" Target="[System64Folder]msiexec.exe" Arguments="/x [ProductCode]" />
+          <RemoveFolder Id="RemoveMenu" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\BubuZip\Installer" Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
+          <RegistryValue Root="HKCU" Key="Software\BubuZip\Installer" Name="InstallDirectory" Type="string" Value="[INSTALLFOLDER]" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Application" Title="BubuZip" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+    <CustomAction Id="CleanupIntegration" FileRef="BubuZipExe" ExeCommand="--uninstall-integration"
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="CleanupIntegration" Before="RemoveFiles" Condition="Installed AND REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <!-- No invented license agreement: go straight from Welcome to the directory chooser. -->
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="3" Condition="WIX_UPGRADE_DETECTED" />
+    </UI>
+  </Package>
+</Wix>

@@ -6,6 +6,16 @@ namespace BubuZip.Ui.Tests;
 public sealed class DesktopCommandLineTests
 {
     [Fact]
+    public void InstallerCleanupMustBeAnExclusiveCommand()
+    {
+        var options = DesktopCommandLine.Parse(["--uninstall-integration"]);
+        Assert.True(options.UninstallIntegration);
+        Assert.Empty(options.ArchivePaths);
+        Assert.Throws<ArgumentException>(() => DesktopCommandLine.Parse(["--uninstall-integration", "archive.zip"]));
+        Assert.Throws<ArgumentException>(() => DesktopCommandLine.Parse(["--settings", "--uninstall-integration"]));
+    }
+
+    [Fact]
     public void CreateStartsAnEmptyCreationWindowInTheRequestedFolder()
     {
         var options = DesktopCommandLine.Parse(["--create", "--path", "output folder"]);

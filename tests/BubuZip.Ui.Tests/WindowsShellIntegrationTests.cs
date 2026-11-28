@@ -8,6 +8,66 @@ public sealed class WindowsShellIntegrationTests
     private const string Executable = @"C:\Program Files\BubuZip\BubuZip.exe";
 
     [Fact]
+    public async Task UninstallRemovesOwnedIntegrationAndPreservesOtherAppsAndProtectedDefaults()
+    {
+        var registry = new MemoryRegistry();
+        var modern = new ModernMenu { Registered = true };
+        var service = new WindowsShellIntegration(Executable, registry, _ => { }, () => { }, modernMenu: modern);
+        await service.AssociateAsync([".zip", ".7z"]);
+        await new WindowsShellIntegration(Executable, registry, _ => { }, () => { }).RegisterMenuAsync();
+        const string choice = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.zip\UserChoice";
+        registry.SetString(choice, "ProgId", WindowsShellIntegration.ProgId);
+        registry.SetString(WindowsShellIntegration.Classes + ".zip", "", "Other.Zip");
+        registry.SetString(WindowsShellIntegration.RegisteredApplications, "Other", "Other.Capabilities");
+        registry.SetEmptyValue(WindowsShellIntegration.Classes + @".zip\OpenWithProgids", "Other.Zip");
+        registry.SetString(@"Software\BubuZip", "Preference", "keep");
+
+        service.UninstallIntegration();
+        service.UninstallIntegration(); // Idempotent, including a partially completed uninstall.
+
+        Assert.False(modern.Registered);
+        Assert.Null(registry.GetString(WindowsShellIntegration.Classes + WindowsShellIntegration.ProgId, "BubuZipExecutable"));
+        Assert.Null(registry.GetString(WindowsShellIntegration.FileMenu, "BubuZipExecutable"));
+        Assert.Null(registry.GetString(WindowsShellIntegration.Capabilities, "ApplicationName"));
+        Assert.Null(registry.GetString(WindowsShellIntegration.RegisteredApplications, "BubuZip"));
+        Assert.False(registry.Values.ContainsKey((WindowsShellIntegration.Classes + @".zip\OpenWithProgids", WindowsShellIntegration.ProgId)));
+        Assert.True(registry.Values.ContainsKey((WindowsShellIntegration.Classes + @".zip\OpenWithProgids", "Other.Zip")));
+        Assert.Equal("Other.Zip", registry.GetString(WindowsShellIntegration.Classes + ".zip", ""));
+        Assert.Equal("Other.Capabilities", registry.GetString(WindowsShellIntegration.RegisteredApplications, "Other"));
+        Assert.Equal(WindowsShellIntegration.ProgId, registry.GetString(choice, "ProgId"));
+        Assert.Equal("keep", registry.GetString(@"Software\BubuZip", "Preference"));
+    }
+
+    [Fact]
+    public async Task UninstallDoesNotRemoveAnotherInstallationsRegistrations()
+    {
+        var registry = new MemoryRegistry();
+        var other = new WindowsShellIntegration(@"C:\Other\BubuZip.exe", registry, _ => { }, () => { });
+        await other.AssociateAsync([".zip"]);
+        await other.RegisterMenuAsync();
+        var count = registry.Values.Count;
+
+        new WindowsShellIntegration(Executable, registry, _ => { }, () => { }).UninstallIntegration();
+
+        Assert.Empty(registry.DeletedTrees);
+        Assert.Equal(count, registry.Values.Count);
+    }
+
+    [Fact]
+    public async Task UninstallHonorsAnUpdatedCommandOverAStaleOwnershipMarker()
+    {
+        var registry = new MemoryRegistry();
+        var service = new WindowsShellIntegration(Executable, registry, _ => { }, () => { });
+        await service.AssociateAsync([".zip"]);
+        var other = @"C:\Other\BubuZip.exe";
+        registry.SetString(WindowsShellIntegration.Classes + WindowsShellIntegration.ProgId + @"\shell\open\command", "", WindowsShellIntegration.OpenCommand(other));
+        registry.SetString(WindowsShellIntegration.Capabilities, "ApplicationIcon", '"' + other + "\",0");
+        service.UninstallIntegration();
+        Assert.Empty(registry.DeletedTrees);
+        Assert.Equal(WindowsShellIntegration.Capabilities, registry.GetString(WindowsShellIntegration.RegisteredApplications, "BubuZip"));
+    }
+
+    [Fact]
     public async Task RenamedRegistrationPreservesConfirmedLegacyDefaults()
     {
         var registry = new MemoryRegistry();
@@ -302,6 +362,7 @@ public sealed class WindowsShellIntegrationTests
         public string? GetDefaultProgId(string extension) => Defaults.GetValueOrDefault(extension);
         public void SetString(string path, string name, string value) => Values[(path, name)] = value;
         public void SetEmptyValue(string path, string name) => Values[(path, name)] = Array.Empty<byte>();
+        public void DeleteValue(string path, string name) => Values.Remove((path, name));
         public void DeleteTree(string path)
         {
             DeletedTrees.Add(path);

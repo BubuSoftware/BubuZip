@@ -145,6 +145,14 @@ Windows 11 一级右键菜单还需要原生扩展和稀疏身份包。在 Windo
 ./eng/package-windows.ps1 -Architecture x64
 ```
 
+如需生成 MSI，在完成上述发布后运行（需要 Python 3，脚本会恢复仓库固定的 WiX 4.0.6 工具）：
+
+```powershell
+./eng/package-windows-msi.ps1 -Version 0.1.0 -CertificateThumbprint '证书指纹'
+```
+
+默认生成 `dist/BubuZip-0.1.0-windows-x64.msi`；省略证书参数可构建本地未签名测试包。签名参数需要与发布目录中的签名证书一致。MSI 将预发布版本的数字前三段用作 Windows Installer 版本，例如 `0.1.0-beta.1` 对应 `0.1.0`，同数字版本按重新发布处理。
+
 Windows 打包脚本默认使用 NativeAOT；已有输出目录需传 `-Force`，新包构建并验证成功后才替换。输出包含 `BubuZip.exe`、`BubuZipShell.dll`、`BubuZip.ContextMenu.msix`、`resources.pri` 和 `Assets` 目录。仅运行 `dotnet publish` 不会构建菜单组件。`Assets` 和 `resources.pri` 必须与 `BubuZip.exe` 一起安装：稀疏包的清单图标按外部安装位置解析，图标缺失会显示空白；缺少明暗主题的无底板图标或资源索引，则可能出现系统添加的蓝色背景。打包脚本生成各尺寸的透明图标及资源索引，并同时收入菜单包和发布目录。默认 MSIX 尚未签名，不能注册一级菜单；发布时传入 `-Publisher 'CN=你的签名主体' -CertificateThumbprint '证书指纹'`，使用当前用户证书存储中相匹配的代码签名证书签名，或在后续发布流程中单独签名。目标系统必须信任签名证书。应用会报告注册错误，不会自动开启开发者模式、安装证书或更改安全策略。Windows 10 使用经典菜单，不需要身份包。
 
 Windows NativeAOT 包不附带 CoreCLR、托管程序集或调试符号；原生 DLL 仍需随包分发。Linux 发布目录包含 .NET 运行时，但不捆绑上述 Linux 桌面组件或图形驱动。将 Linux 目录从 Windows 复制到 Linux 文件系统后，如执行权限未保留，可运行 `chmod +x out/linux-x64/BubuZip`。Linux ARM64 的原生依赖需要在相应设备上单独验证。
@@ -207,7 +215,9 @@ dotnet run --project src/BubuZip.Desktop -- --settings --shot out/settings.png
 
 手动运行 `Release Windows and macOS` 工作流（`.github/workflows/release-macos.yml`），一次构建 Windows x64 和 macOS ARM64（Apple Silicon）。两个包使用同一版本号，全部构建成功后才创建或更新同一个 GitHub Release，并生成覆盖全部附件的 `SHA256SUMS.txt`。关闭 `publish` 时只上传 Actions 产物，不创建 Release。
 
-Windows 提供 `BubuZip-版本号-windows-x64.zip`，包含 NativeAOT 程序、所需原生库、菜单组件及图标，无需安装 .NET；完整解压后运行 `BubuZip.exe`。使用固定自签证书给原生 EXE、菜单扩展 DLL 和菜单 MSIX 签名并添加时间戳，上传前验证签名、原生架构、必需文件和 ZIP 完整性，并拒绝混入托管程序集或 CoreCLR 文件。首次运行 CI 前，按 [Windows 自签配置](docs/windows-signing.md) 生成证书并配置两个 Actions Secrets。包内附公钥证书和安装说明；用户手动信任证书后再注册 Windows 11 一级右键菜单。自签不保证消除 SmartScreen 提示。
+Windows 提供 `BubuZip-版本号-windows-x64.msi`，包含 NativeAOT 程序、所需原生库、菜单组件及图标，无需安装 .NET。安装向导默认安装到当前用户的 `%LOCALAPPDATA%/Programs/BubuZip`，首次安装可选择目录；开始菜单提供启动和卸载快捷方式，系统“设置 → 应用 → 已安装的应用”也可卸载。MSI 支持修复和覆盖升级，同版本重新发布也可升级，升级沿用原安装目录。卸载移除 MSI 管理的文件和快捷方式，并清理该目录注册的右键菜单和文件格式候选；保留用户文件、偏好设置、其他安装目录的注册及 Windows 受保护的默认选择。
+
+程序、菜单扩展 DLL、菜单 MSIX 和最终 MSI 均使用固定自签证书签名并添加时间戳。上传前验证 AOT 架构、签名和安装包，并在临时 CI 环境中测试安装、文件校验、渲染、修复、升级和卸载。首次运行 CI 前，按 [Windows 自签配置](docs/windows-signing.md) 生成证书并配置两个 Actions Secrets。安装目录附公钥证书和说明；Windows 11 一级右键菜单仍需用户手动信任证书后在设置中注册。安装包不会自动信任证书或接管默认应用。自签不保证消除 SmartScreen 提示。
 
 ## 打包 macOS 应用
 

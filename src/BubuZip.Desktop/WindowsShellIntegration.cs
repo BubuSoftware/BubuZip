@@ -83,6 +83,7 @@ internal sealed class WindowsShellIntegration : IShellIntegrationService
             _registry.SetString(program + @"\shell\open", "MultiSelectModel", "Document");
             _registry.SetString(program + @"\shell\open\command", "", OpenCommand(_executable));
             _registry.SetString(Capabilities, "ApplicationName", "BubuZip");
+            _registry.SetString(Capabilities, OwnerValue, _executable);
             _registry.SetString(Capabilities, "ApplicationDescription", "浏览、创建、提取和测试压缩文件。");
             _registry.SetString(Capabilities, "ApplicationIcon", Icon(_executable));
             foreach (var extension in selected)
@@ -131,6 +132,42 @@ internal sealed class WindowsShellIntegration : IShellIntegrationService
         foreach (var menu in new[] { FileMenu, DirectoryMenu })
             if (IsOwnedMenu(menu)) _registry.DeleteTree(menu);
         RemoveOwnedLegacyMenus();
+    }
+
+    // Called by the per-user MSI before it removes the executable. Upgrades keep
+    // these registrations because the new version occupies the same directory.
+    internal void UninstallIntegration()
+    {
+        _modernMenu?.Unregister();
+        RemoveOwnedClassicMenus();
+        foreach (var (progId, owner) in new[] { (ProgId, OwnerValue),
+                     (LegacyIntegrationIdentity.ProgId, LegacyIntegrationIdentity.OwnerValue) })
+        {
+            var key = Classes + progId;
+            var command = _registry.GetString(key + @"\shell\open\command", "");
+            var owned = command is not null
+                ? string.Equals(command, OpenCommand(_executable), StringComparison.OrdinalIgnoreCase)
+                : string.Equals(_registry.GetString(key, owner), _executable, StringComparison.OrdinalIgnoreCase);
+            if (!owned) continue;
+            foreach (var extension in ArchiveShellFormats.Extensions)
+            {
+                _registry.DeleteValue(Classes + extension + @"\OpenWithProgids", progId);
+                if (_registry.GetString(Classes + extension, "") == progId)
+                    _registry.DeleteValue(Classes + extension, "");
+            }
+            _registry.DeleteTree(key);
+        }
+        var applicationIcon = _registry.GetString(Capabilities, "ApplicationIcon");
+        if (applicationIcon is not null
+            ? string.Equals(applicationIcon, Icon(_executable), StringComparison.OrdinalIgnoreCase)
+            : string.Equals(_registry.GetString(Capabilities, OwnerValue), _executable, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_registry.GetString(RegisteredApplications, "BubuZip") == Capabilities)
+                _registry.DeleteValue(RegisteredApplications, "BubuZip");
+            _registry.DeleteTree(Capabilities);
+        }
+        // Never modify protected UserChoice or another installation's keys.
+        _notify();
     }
 
     private bool IsOwnedLegacyMenu(string path) =>
@@ -239,6 +276,7 @@ internal interface IWindowsIntegrationRegistry
     void SetString(string path, string name, string value);
     void SetEmptyValue(string path, string name);
     void DeleteTree(string path);
+    void DeleteValue(string path, string name);
 }
 
 [SupportedOSPlatform("windows")]
@@ -269,6 +307,11 @@ internal sealed class WindowsIntegrationRegistry : IWindowsIntegrationRegistry
         key.SetValue(name, Array.Empty<byte>(), RegistryValueKind.None);
     }
     public void DeleteTree(string path) => Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+    public void DeleteValue(string path, string name)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path, writable: true);
+        key?.DeleteValue(name, throwOnMissingValue: false);
+    }
 
     [DllImport("shlwapi.dll", EntryPoint = "AssocQueryStringW", CharSet = CharSet.Unicode)]
     private static extern int AssocQueryString(uint flags, uint text, string association, string? extra, StringBuilder? output, ref uint outputLength);

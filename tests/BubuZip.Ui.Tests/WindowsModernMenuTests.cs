@@ -177,6 +177,7 @@ public sealed class WindowsModernMenuTests : IDisposable
         public string? GetDefaultProgId(string extension) => null;
         public void SetString(string path, string name, string value) => Values[(path, name)] = value;
         public void SetEmptyValue(string path, string name) => throw new NotSupportedException();
+        public void DeleteValue(string path, string name) => Values.Remove((path, name));
         public void DeleteTree(string path)
         {
             foreach (var key in Values.Keys.Where(key => key.Item1 == path).ToArray()) Values.Remove(key);
